@@ -73,15 +73,24 @@ jobs:
             SDKMANAGER_BIN="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
           fi
 
+          set +o pipefail
+          echo "Memperbarui cmdline-tools;latest dan menyetujui lisensi SDK..."
+          yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" --licenses >/dev/null || true
+          yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" --install "cmdline-tools;latest" >/dev/null || true
+
+          if [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER_BIN="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          fi
           echo "Menggunakan sdkmanager: $SDKMANAGER_BIN"
           echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
           echo "$(dirname "$SDKMANAGER_BIN")" >> "$GITHUB_PATH"
 
-          set +o pipefail
           yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" --licenses >/dev/null || true
-
-          "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" --install "platform-tools" "build-tools;36.0.0" "platforms;android-36" || true
-          "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" --install "platforms;android-36.1" || true
+          "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" --install \
+            "platform-tools" \
+            "build-tools;36.0.0" \
+            "platforms;android-36" \
+            "platforms;android-36.1" || true
           yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" --licenses >/dev/null || true
 
           echo "Isi SDK platforms:"
@@ -89,8 +98,15 @@ jobs:
           echo "Isi SDK build-tools:"
           ls -la "$SDK_DIR/build-tools" 2>/dev/null || true
 
+          if [ ! -f "$SDK_DIR/platforms/android-36.1/android.jar" ]; then
+            echo "Peringatan: android-36.1/android.jar belum ditemukan via cmdline-tools, daftar paket 36:"
+            "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" --list 2>/dev/null | grep -E "android-36|build-tools;36" || true
+          fi
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
 
       - name: Prepare .env, Keystore, and Clean local.properties
         run: |
@@ -134,26 +150,30 @@ jobs:
             echo "debug.keystore valid dan siap digunakan"
           fi
 
-      - name: Verify Gradle Wrapper & Permissions
+      - name: Verify Gradle Runner & Permissions
         run: |
-          if [ ! -f "./gradlew" ]; then
-            echo "ERROR: File ./gradlew tidak ditemukan di root repository!"
-            exit 1
+          if [ -f "./gradlew" ] && [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
+            sed -i 's/\r$//' ./gradlew
+            chmod +x ./gradlew
+            echo "GRADLE_CMD=./gradlew" >> "$GITHUB_ENV"
+            echo "Menggunakan Gradle Wrapper (./gradlew)."
+          else
+            echo "GRADLE_CMD=gradle" >> "$GITHUB_ENV"
+            echo "gradle-wrapper.jar tidak ditemukan, menggunakan Gradle CLI dari setup-gradle."
           fi
-          sed -i 's/\r$//' ./gradlew
-          chmod +x ./gradlew
-          echo "Gradle Wrapper siap dijalankan."
 
       - name: Build Debug APK
         run: |
           echo "Memulai kompilasi :app:assembleDebug untuk Drag Drive City..."
-          ./gradlew :app:assembleDebug \
+          set -o pipefail
+          "${GRADLE_CMD:-./gradlew}" :app:assembleDebug \
             --no-daemon \
             --no-configuration-cache \
+            --console=plain \
             --max-workers=2 \
             --stacktrace \
             -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
-            -Pandroid.builder.sdkDownload=true
+            -Pandroid.builder.sdkDownload=true 2>&1 | tee build-gradle.log
 
       - name: Collect APK Files
         run: |
@@ -199,21 +219,22 @@ jobs:
           echo "--- Versi Java ---"
           java -version || true
           echo "--- Versi Gradle ---"
-          ./gradlew --version || true
+          "${GRADLE_CMD:-./gradlew}" --version || true
           echo "--- Android SDK ---"
           echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
           ls -la "${ANDROID_HOME:-/usr/local/lib/android/sdk}/platforms" 2>/dev/null || true
           ls -la "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" 2>/dev/null || true
           ls -la "${ANDROID_HOME:-/usr/local/lib/android/sdk}/licenses" 2>/dev/null || true
-          echo "--- Struktur Root Proyek ---"
+          echo "--- Struktur Root & Modul :app ---"
           ls -la
-          echo "--- Struktur Modul :app ---"
           ls -la app || true
+          echo "--- Log Error Gradle Terakhir ---"
+          if [ -f "build-gradle.log" ]; then
+            tail -n 120 build-gradle.log || true
+          fi
           echo "--- Output Build APK (jika ada) ---"
           if [ -d "app/build/outputs" ]; then
             find app/build/outputs -maxdepth 4 -type f || true
           else
             echo "Direktori app/build/outputs tidak ditemukan."
           fi
-          echo "--- Isi build-apks (jika ada) ---"
-          ls -la build-apks 2>/dev/null || echo "Direktori build-apks belum dibuat."
