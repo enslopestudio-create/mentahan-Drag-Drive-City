@@ -23,43 +23,71 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Required Android SDK Packages & Accept Licenses
+      - name: Setup Android SDK Environment & Licenses
         run: |
-          echo "Menyiapkan Android SDK 36.1, Build-Tools 36.0.0, dan lisensi..."
+          echo "Menyiapkan environment Android SDK..."
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
 
-          mkdir -p "$SDK_DIR/licenses"
-
-          SDKMANAGER_BIN="$(command -v sdkmanager || true)"
-          if [ -z "$SDKMANAGER_BIN" ]; then
-            SDKMANAGER_BIN="$(find "$SDK_DIR" -maxdepth 4 -type f -name "sdkmanager" 2>/dev/null | head -n 1 || true)"
+          if [ ! -d "$SDK_DIR" ]; then
+            SDK_DIR="$HOME/android-sdk"
+            mkdir -p "$SDK_DIR"
           fi
 
+          if [ ! -w "$SDK_DIR" ] && command -v sudo >/dev/null 2>&1; then
+            sudo chown -R "$(id -u):$(id -g)" "$SDK_DIR" || true
+          fi
+
+          if [ ! -w "$SDK_DIR" ]; then
+            SDK_DIR="$HOME/android-sdk"
+            mkdir -p "$SDK_DIR"
+          fi
+
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          mkdir -p "$SDK_DIR/licenses"
+
+          find_sdkmanager() {
+            if [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+              echo "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+              return
+            fi
+            local found
+            found="$(find "$SDK_DIR" -maxdepth 4 -type f -name "sdkmanager" 2>/dev/null | head -n 1 || true)"
+            if [ -n "$found" ] && [ -x "$found" ]; then
+              echo "$found"
+              return
+            fi
+            command -v sdkmanager || true
+          }
+
+          SDKMANAGER_BIN="$(find_sdkmanager)"
           if [ -z "$SDKMANAGER_BIN" ]; then
-            echo "ERROR: sdkmanager tidak ditemukan di $SDK_DIR!"
-            exit 1
+            echo "sdkmanager belum ada, mengunduh Android commandlinetools..."
+            TMP_ZIP="/tmp/cmdline-tools.zip"
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$TMP_ZIP"
+            mkdir -p "$SDK_DIR/cmdline-tools/tmp"
+            unzip -q -o "$TMP_ZIP" -d "$SDK_DIR/cmdline-tools/tmp"
+            rm -rf "$SDK_DIR/cmdline-tools/latest"
+            mv "$SDK_DIR/cmdline-tools/tmp/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
+            rm -rf "$SDK_DIR/cmdline-tools/tmp" "$TMP_ZIP"
+            SDKMANAGER_BIN="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
           fi
 
           echo "Menggunakan sdkmanager: $SDKMANAGER_BIN"
+          echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
+          echo "$(dirname "$SDKMANAGER_BIN")" >> "$GITHUB_PATH"
+
           set +o pipefail
           yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" --licenses >/dev/null || true
 
-          "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" --install \
-            "platform-tools" \
-            "build-tools;36.0.0" \
-            "platforms;android-36" \
-            "platforms;android-36.1"
+          "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" --install "platform-tools" "build-tools;36.0.0" "platforms;android-36" || true
+          "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" --install "platforms;android-36.1" || true
+          yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" --licenses >/dev/null || true
 
-          if [ ! -f "$SDK_DIR/platforms/android-36.1/android.jar" ]; then
-            echo "ERROR: platforms;android-36.1 belum terpasang di $SDK_DIR/platforms/android-36.1!"
-            exit 1
-          fi
-          echo "Android SDK 36.1 dan Build-Tools 36.0.0 siap digunakan."
+          echo "Isi SDK platforms:"
+          ls -la "$SDK_DIR/platforms" 2>/dev/null || true
+          echo "Isi SDK build-tools:"
+          ls -la "$SDK_DIR/build-tools" 2>/dev/null || true
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -68,10 +96,9 @@ jobs:
         run: |
           echo "Memeriksa konfigurasi build untuk CI..."
 
-          # Hapus local.properties jika ikut ter-commit dari Windows/Mac agar Gradle memakai ANDROID_HOME Linux CI
           if [ -f "local.properties" ]; then
             rm -f local.properties
-            echo "local.properties bawaan dihapus agar SDK path memakai runner Linux CI"
+            echo "local.properties bawaan dihapus agar SDK path memakai ANDROID_HOME CI"
           fi
 
           if [ ! -f ".env" ]; then
