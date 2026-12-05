@@ -1,0 +1,135 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Authenticated player account, progression, currency, vehicles, documents (SIM/STNK/Pajak), and quest state.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the player." },
+        "username": { "type": "string", "description": "Public multiplayer display username." },
+        "email": { "type": "string", "description": "Authenticated account email." },
+        "money": { "type": "integer", "description": "In-game Rupiah balance." },
+        "hp": { "type": "integer", "description": "Current player health (0-200)." },
+        "hasSim": { "type": "boolean", "description": "Whether player owns a valid SIM." },
+        "hasStnk": { "type": "boolean", "description": "Whether player owns a valid STNK." },
+        "hasPajak": { "type": "boolean", "description": "Whether motorcycle tax (Pajak) is paid." },
+        "selectedBikeId": { "type": "string", "description": "Currently active motorcycle ID." },
+        "ownedBikes": { "type": "array", "description": "List of unlocked motorcycle IDs." },
+        "completedMainQuests": { "type": "array", "description": "IDs of completed main story quests (up to 10)." },
+        "completedSideQuests": { "type": "array", "description": "IDs of completed side quests (up to 25)." },
+        "redeemedCodes": { "type": "array", "description": "Redeem codes already claimed by this player." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on profile creation (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on profile update (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "userId", "username", "email", "money", "hp",
+        "hasSim", "hasStnk", "hasPajak", "selectedBikeId",
+        "ownedBikes", "completedMainQuests", "completedSideQuests", "redeemedCodes",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "BikeMod": {
+      "title": "BikeMod",
+      "description": "Per-motorcycle visual and performance modifications.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "bikeId": { "type": "string" },
+        "exhaust": { "type": "string", "enum": ["STOCK", "RACING", "TITANIUM"] },
+        "rim": { "type": "string", "enum": ["STOCK", "GOLD_ALLOY", "RED_SPOKE", "CHROME"] },
+        "paint": { "type": "string", "enum": ["DEFAULT", "CRIMSON", "NEON_CYAN", "GOLD", "MATTE_BLACK", "EMERALD"] },
+        "engine": { "type": "string", "enum": ["STOCK", "BORE_UP_150", "PRO_RACE_200"] },
+        "nosInstalled": { "type": "boolean" },
+        "tire": { "type": "string", "enum": ["STREET", "DRAG_SLICK", "OFFROAD_KNOBBY"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "bikeId", "exhaust", "rim", "paint", "engine", "nosInstalled", "tire", "createdAt", "updatedAt"]
+    },
+    "PublicPlayer": {
+      "title": "PublicPlayer",
+      "description": "Public multiplayer spatial presence and visible avatar/bike state (no PII).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "bikeId": { "type": "string" },
+        "posX": { "type": "number" },
+        "posY": { "type": "number" },
+        "posZ": { "type": "number" },
+        "heading": { "type": "number" },
+        "speedKmh": { "type": "number" },
+        "bodyScale": { "type": "number" },
+        "online": { "type": "boolean" },
+        "adminBadge": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "username", "bikeId", "posX", "posY", "posZ", "heading", "speedKmh", "bodyScale", "online", "adminBadge", "updatedAt"]
+    },
+    "UsernameEntry": {
+      "title": "UsernameEntry",
+      "description": "Directory mapping lowercase username to owner UID for multiplayer & admin money grants.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "username": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "username", "createdAt"]
+    },
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Money grant issued by an administrator to a player by username.",
+      "type": "object",
+      "properties": {
+        "targetUid": { "type": "string" },
+        "targetUsername": { "type": "string" },
+        "amount": { "type": "integer" },
+        "grantedByUid": { "type": "string" },
+        "claimed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUid", "targetUsername", "amount", "grantedByUid", "claimed", "createdAt", "updatedAt"]
+    },
+    "WorldConfig": {
+      "title": "WorldConfig",
+      "description": "Global update countdown schedule set by an administrator.",
+      "type": "object",
+      "properties": {
+        "updateTitle": { "type": "string" },
+        "targetEpochMillis": { "type": "integer" },
+        "updatedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["updateTitle", "targetEpochMillis", "updatedByUid", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Private player profile and progression document."
+    },
+    "/users/{userId}/bike_mods/{bikeId}": {
+      "schema": { "$ref": "#/entities/BikeMod" },
+      "description": "Per-bike visual and performance modification document."
+    },
+    "/public_players/{userId}": {
+      "schema": { "$ref": "#/entities/PublicPlayer" },
+      "description": "Multiplayer presence state visible to online players."
+    },
+    "/username_directory/{usernameKey}": {
+      "schema": { "$ref": "#/entities/UsernameEntry" },
+      "description": "Username-to-UID lookup directory."
+    },
+    "/admin_grants/{grantId}": {
+      "schema": { "$ref": "#/entities/AdminGrant" },
+      "description": "Admin money grants targeted to specific players."
+    },
+    "/world_config/{configId}": {
+      "schema": { "$ref": "#/entities/WorldConfig" },
+      "description": "Global world update countdown configuration."
+    }
+  }
+}

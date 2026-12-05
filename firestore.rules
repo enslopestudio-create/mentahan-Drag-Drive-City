@@ -1,0 +1,310 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (
+          'email_verified' in request.auth.token &&
+          request.auth.token.email_verified == true &&
+          'email' in request.auth.token &&
+          request.auth.token.email == 'markidsbrothers@gmail.com'
+        )
+      );
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.username is string && data.username.size() >= 3 && data.username.size() <= 24 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+             data.money is int && data.money >= 0 && data.money <= 999999999 &&
+             data.hp is int && data.hp >= 0 && data.hp <= 200 &&
+             data.hasSim is bool &&
+             data.hasStnk is bool &&
+             data.hasPajak is bool &&
+             data.selectedBikeId is string && data.selectedBikeId.size() >= 1 && data.selectedBikeId.size() <= 64 &&
+             data.ownedBikes is list && data.ownedBikes.size() >= 1 && data.ownedBikes.size() <= 45 &&
+             data.ownedBikes[0] is string &&
+             data.completedMainQuests is list && data.completedMainQuests.size() <= 15 &&
+             (data.completedMainQuests.size() == 0 || data.completedMainQuests[0] is string) &&
+             data.completedSideQuests is list && data.completedSideQuests.size() <= 30 &&
+             (data.completedSideQuests.size() == 0 || data.completedSideQuests[0] is string) &&
+             data.redeemedCodes is list && data.redeemedCodes.size() <= 20 &&
+             (data.redeemedCodes.size() == 0 || data.redeemedCodes[0] is string);
+    }
+
+    function isValidBikeMod(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.bikeId is string && data.bikeId.size() >= 1 && data.bikeId.size() <= 64 &&
+             data.exhaust in ['STOCK', 'RACING', 'TITANIUM'] &&
+             data.rim in ['STOCK', 'GOLD_ALLOY', 'RED_SPOKE', 'CHROME'] &&
+             data.paint in ['DEFAULT', 'CRIMSON', 'NEON_CYAN', 'GOLD', 'MATTE_BLACK', 'EMERALD'] &&
+             data.engine in ['STOCK', 'BORE_UP_150', 'PRO_RACE_200'] &&
+             data.nosInstalled is bool &&
+             data.tire in ['STREET', 'DRAG_SLICK', 'OFFROAD_KNOBBY'];
+    }
+
+    function isValidPublicPlayer(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.username is string && data.username.size() >= 3 && data.username.size() <= 24 &&
+             data.bikeId is string && data.bikeId.size() >= 1 && data.bikeId.size() <= 64 &&
+             (data.posX is int || data.posX is float) &&
+             (data.posY is int || data.posY is float) &&
+             (data.posZ is int || data.posZ is float) &&
+             (data.heading is int || data.heading is float) &&
+             (data.speedKmh is int || data.speedKmh is float) &&
+             (data.bodyScale is int || data.bodyScale is float) && data.bodyScale >= 0.5 && data.bodyScale <= 5.0 &&
+             data.online is bool &&
+             data.adminBadge is bool;
+    }
+
+    function isValidAdminGrant(data) {
+      return data.targetUid is string && data.targetUid.size() >= 1 && data.targetUid.size() <= 128 &&
+             data.targetUsername is string && data.targetUsername.size() >= 3 && data.targetUsername.size() <= 24 &&
+             data.amount is int && data.amount > 0 && data.amount <= 50000000 &&
+             data.grantedByUid is string && data.grantedByUid.size() >= 1 && data.grantedByUid.size() <= 128 &&
+             data.claimed is bool;
+    }
+
+    function isValidWorldConfig(data) {
+      return data.updateTitle is string && data.updateTitle.size() >= 1 && data.updateTitle.size() <= 80 &&
+             data.targetEpochMillis is int && data.targetEpochMillis >= 0 &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128;
+    }
+
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && request.auth.uid == adminId;
+      allow list, write: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'username', 'email', 'money', 'hp',
+                         'hasSim', 'hasStnk', 'hasPajak', 'selectedBikeId',
+                         'ownedBikes', 'completedMainQuests', 'completedSideQuests', 'redeemedCodes',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'username', 'email', 'money', 'hp',
+                         'hasSim', 'hasStnk', 'hasPajak', 'selectedBikeId',
+                         'ownedBikes', 'completedMainQuests', 'completedSideQuests', 'redeemedCodes',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       (
+                         isAdmin() ||
+                         (
+                           request.auth.uid == userId &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'username', 'money', 'hp', 'hasSim', 'hasStnk', 'hasPajak',
+                             'selectedBikeId', 'ownedBikes', 'completedMainQuests',
+                             'completedSideQuests', 'redeemedCodes', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      match /bike_mods/{bikeId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(bikeId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().bikeId == bikeId &&
+                         incoming().keys().hasAll([
+                           'userId', 'bikeId', 'exhaust', 'rim', 'paint',
+                           'engine', 'nosInstalled', 'tire', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'bikeId', 'exhaust', 'rim', 'paint',
+                           'engine', 'nosInstalled', 'tire', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidBikeMod(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(bikeId) &&
+                         request.auth.uid == userId &&
+                         isValidBikeMod(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().bikeId == existing().bikeId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'exhaust', 'rim', 'paint', 'engine', 'nosInstalled', 'tire', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(bikeId) && request.auth.uid == userId;
+      }
+    }
+
+    match /public_players/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && resource.data.online == true;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       (incoming().adminBadge == false || isAdmin()) &&
+                       incoming().keys().hasAll([
+                         'userId', 'username', 'bikeId', 'posX', 'posY', 'posZ',
+                         'heading', 'speedKmh', 'bodyScale', 'online', 'adminBadge', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'username', 'bikeId', 'posX', 'posY', 'posZ',
+                         'heading', 'speedKmh', 'bodyScale', 'online', 'adminBadge', 'updatedAt'
+                       ]) &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidPublicPlayer(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidPublicPlayer(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       (incoming().adminBadge == false || isAdmin()) &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'username', 'bikeId', 'posX', 'posY', 'posZ',
+                         'heading', 'speedKmh', 'bodyScale', 'online', 'adminBadge', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    match /username_directory/{usernameKey} {
+      allow get: if isSignedIn() && isValidId(usernameKey);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.ownerUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(usernameKey) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().username is string &&
+                       incoming().username.size() >= 3 && incoming().username.size() <= 24 &&
+                       incoming().keys().hasAll(['ownerUid', 'username', 'createdAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'username', 'createdAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(usernameKey) && resource.data.ownerUid == request.auth.uid;
+    }
+
+    match /admin_grants/{grantId} {
+      allow get: if isSignedIn() && isValidId(grantId) && (isAdmin() || resource.data.targetUid == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.targetUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(grantId) &&
+                       isAdmin() &&
+                       incoming().grantedByUid == request.auth.uid &&
+                       incoming().claimed == false &&
+                       incoming().keys().hasAll([
+                         'targetUid', 'targetUsername', 'amount', 'grantedByUid',
+                         'claimed', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'targetUid', 'targetUsername', 'amount', 'grantedByUid',
+                         'claimed', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidAdminGrant(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(grantId) &&
+                       isValidAdminGrant(incoming()) &&
+                       incoming().targetUid == existing().targetUid &&
+                       incoming().targetUsername == existing().targetUsername &&
+                       incoming().amount == existing().amount &&
+                       incoming().grantedByUid == existing().grantedByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       (
+                         isAdmin() ||
+                         (
+                           existing().targetUid == request.auth.uid &&
+                           existing().claimed == false &&
+                           incoming().claimed == true &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['claimed', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(grantId) && isAdmin();
+    }
+
+    match /world_config/{configId} {
+      allow get: if isSignedIn() && configId == 'update_schedule';
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       configId == 'update_schedule' &&
+                       isAdmin() &&
+                       incoming().updatedByUid == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'updateTitle', 'targetEpochMillis', 'updatedByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'updateTitle', 'targetEpochMillis', 'updatedByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidWorldConfig(incoming());
+
+      allow update: if isSignedIn() &&
+                       configId == 'update_schedule' &&
+                       isAdmin() &&
+                       isValidWorldConfig(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'updateTitle', 'targetEpochMillis', 'updatedByUid', 'updatedAt'
+                       ]);
+
+      allow delete: if false;
+    }
+  }
+}

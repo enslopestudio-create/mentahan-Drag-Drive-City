@@ -1,0 +1,6 @@
+{
+  "name": "Drag Drive City",
+  "description": "3D open-world motorcycle drag, street racing, off-road mountain & palm plantation exploration game set in Pulau Panci & Batulicin, South Kalimantan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
