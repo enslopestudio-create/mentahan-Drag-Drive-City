@@ -23,36 +23,56 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Setup Android SDK Environment & Licenses
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Required Android SDK Packages & Accept Licenses
         run: |
-          echo "Menyiapkan environment Android SDK..."
-          export ANDROID_HOME=/usr/local/lib/android/sdk
-          export ANDROID_SDK_ROOT=/usr/local/lib/android/sdk
-          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "Menyiapkan Android SDK 36.1, Build-Tools 36.0.0, dan lisensi..."
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
 
-          mkdir -p "$ANDROID_HOME/licenses"
+          mkdir -p "$SDK_DIR/licenses"
 
-          SDKMANAGER_BIN=""
-          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
-            SDKMANAGER_BIN="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          else
-            FOUND_SDKMANAGER=$(find "$ANDROID_HOME" -maxdepth 4 -type f -name "sdkmanager" 2>/dev/null | head -n 1 || true)
-            if [ -n "$FOUND_SDKMANAGER" ] && [ -x "$FOUND_SDKMANAGER" ]; then
-              SDKMANAGER_BIN="$FOUND_SDKMANAGER"
-            fi
+          SDKMANAGER_BIN="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER_BIN" ]; then
+            SDKMANAGER_BIN="$(find "$SDK_DIR" -maxdepth 4 -type f -name "sdkmanager" 2>/dev/null | head -n 1 || true)"
           fi
 
-          if [ -n "$SDKMANAGER_BIN" ]; then
-            echo "Menggunakan sdkmanager: $SDKMANAGER_BIN"
-            yes | "$SDKMANAGER_BIN" --licenses >/dev/null || true
-          else
-            echo "Peringatan: sdkmanager tidak ditemukan di $ANDROID_HOME"
+          if [ -z "$SDKMANAGER_BIN" ]; then
+            echo "ERROR: sdkmanager tidak ditemukan di $SDK_DIR!"
+            exit 1
           fi
 
-      - name: Prepare .env and Debug Keystore
+          echo "Menggunakan sdkmanager: $SDKMANAGER_BIN"
+          set +o pipefail
+          yes | "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" --licenses >/dev/null || true
+
+          "$SDKMANAGER_BIN" --sdk_root="$SDK_DIR" --install \
+            "platform-tools" \
+            "build-tools;36.0.0" \
+            "platforms;android-36" \
+            "platforms;android-36.1"
+
+          if [ ! -f "$SDK_DIR/platforms/android-36.1/android.jar" ]; then
+            echo "ERROR: platforms;android-36.1 belum terpasang di $SDK_DIR/platforms/android-36.1!"
+            exit 1
+          fi
+          echo "Android SDK 36.1 dan Build-Tools 36.0.0 siap digunakan."
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare .env, Keystore, and Clean local.properties
         run: |
-          echo "Memeriksa file konfigurasi wajib untuk Secrets Gradle Plugin dan Debug Signing..."
+          echo "Memeriksa konfigurasi build untuk CI..."
+
+          # Hapus local.properties jika ikut ter-commit dari Windows/Mac agar Gradle memakai ANDROID_HOME Linux CI
+          if [ -f "local.properties" ]; then
+            rm -f local.properties
+            echo "local.properties bawaan dihapus agar SDK path memakai runner Linux CI"
+          fi
 
           if [ ! -f ".env" ]; then
             if [ -f ".env.example" ]; then
@@ -66,24 +86,25 @@ jobs:
             echo "File .env sudah tersedia"
           fi
 
-          if [ ! -f "debug.keystore" ]; then
-            if [ -f "debug.keystore.base64" ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
-              echo "debug.keystore berhasil di-decode dari debug.keystore.base64"
-            else
-              keytool -genkeypair -v \
-                -keystore debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-              echo "debug.keystore sementara dibuat dengan keytool (alias: androiddebugkey)"
-            fi
+          if [ ! -f "debug.keystore" ] && [ -f "debug.keystore.base64" ]; then
+            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore || rm -f debug.keystore
+            echo "debug.keystore di-decode dari debug.keystore.base64"
+          fi
+
+          if [ ! -s "debug.keystore" ] || ! keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
+            rm -f debug.keystore
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "debug.keystore dibuat ulang dengan keytool (alias: androiddebugkey)"
           else
-            echo "debug.keystore sudah tersedia"
+            echo "debug.keystore valid dan siap digunakan"
           fi
 
       - name: Verify Gradle Wrapper & Permissions
@@ -92,6 +113,7 @@ jobs:
             echo "ERROR: File ./gradlew tidak ditemukan di root repository!"
             exit 1
           fi
+          sed -i 's/\r$//' ./gradlew
           chmod +x ./gradlew
           echo "Gradle Wrapper siap dijalankan."
 
@@ -101,7 +123,9 @@ jobs:
           ./gradlew :app:assembleDebug \
             --no-daemon \
             --no-configuration-cache \
+            --max-workers=2 \
             --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
             -Pandroid.builder.sdkDownload=true
 
       - name: Collect APK Files
@@ -149,6 +173,11 @@ jobs:
           java -version || true
           echo "--- Versi Gradle ---"
           ./gradlew --version || true
+          echo "--- Android SDK ---"
+          echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
+          ls -la "${ANDROID_HOME:-/usr/local/lib/android/sdk}/platforms" 2>/dev/null || true
+          ls -la "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" 2>/dev/null || true
+          ls -la "${ANDROID_HOME:-/usr/local/lib/android/sdk}/licenses" 2>/dev/null || true
           echo "--- Struktur Root Proyek ---"
           ls -la
           echo "--- Struktur Modul :app ---"
